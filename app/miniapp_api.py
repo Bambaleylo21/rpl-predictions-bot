@@ -6690,6 +6690,94 @@ async def table_current(request: web.Request) -> web.Response:
         )
 
 
+async def admin_archive_list(request: web.Request) -> web.Response:
+    """Архив итогов этапов РПЛ и разовых турниров (ЧМ) — только для админа."""
+    try:
+        auth_result = _extract_verified_admin_user(request)
+        if auth_result[0] is None:
+            return auth_result[1]
+
+        from app.archive import list_archives
+
+        data = await list_archives()
+        return web.json_response({"ok": True, "trusted": True, "is_admin": True, **data})
+    except Exception as e:
+        logger.exception("miniapp admin_archive_list error")
+        return web.json_response(
+            {"ok": False, "error": "admin_archive_list_failed", "reason": str(e), "signature_checked": True},
+            status=500,
+        )
+
+
+async def admin_archive_save_tournament(request: web.Request) -> web.Response:
+    """Сохраняет итоги разового турнира целиком (ЧМ-2026) в архив — таблица и
+    доп. прогнозы на момент нажатия. Повторное нажатие обновляет снимок."""
+    try:
+        auth_result = _extract_verified_admin_user(request)
+        if auth_result[0] is None:
+            return auth_result[1]
+
+        body = await request.json()
+        if not bool(body.get("confirm")):
+            return web.json_response(
+                {"ok": False, "error": "confirmation_required", "reason": "Нужно подтверждение (confirm=true)."},
+                status=400,
+            )
+        code = str(body.get("tournament_code") or WC_TOURNAMENT_CODE).strip().upper()
+
+        from app.archive import save_tournament_archive
+
+        async with SessionLocal() as session:
+            tournament = (
+                await session.execute(select(Tournament).where(Tournament.code == code))
+            ).scalar_one_or_none()
+            if tournament is None or code == DEFAULT_TOURNAMENT_CODE:
+                return web.json_response({"ok": False, "error": "tournament_not_found"}, status=404)
+            rows, participants = await _build_overall_table_rows(session, int(tournament.id))
+            longterm_rows: list[dict[str, Any]] = []
+            if code == WC_TOURNAMENT_CODE:
+                longterm_rows, _n = await _build_longterm_table_rows(session, int(tournament.id))
+            t_name = str(tournament.name)
+
+        payload = {
+            "participants": int(participants),
+            "saved_at": datetime.utcnow().isoformat(),
+            "rows": [
+                {
+                    "place": int(r["place"]),
+                    "tg_user_id": int(r["tg_user_id"]),
+                    "name": str(r["name"]),
+                    "total": int(r["total"]),
+                    "exact": int(r["exact"]),
+                    "diff": int(r["diff"]),
+                    "outcome": int(r["outcome"]),
+                    "missed": int(r.get("missed_matches", 0)),
+                }
+                for r in rows
+            ],
+            "longterm": [
+                {
+                    "place": int(r["place"]),
+                    "name": str(r["name"]),
+                    "winner_pick": r.get("winner_pick"),
+                    "scorer_pick": r.get("scorer_pick"),
+                    "points": int(r.get("longterm_points", 0)),
+                }
+                for r in longterm_rows
+            ],
+        }
+        await save_tournament_archive(code=code, name=t_name, payload=payload)
+        return web.json_response({"ok": True, "trusted": True, "is_admin": True, "tournament_code": code})
+    except (ValueError, TypeError):
+        return web.json_response({"ok": False, "error": "invalid_payload"}, status=400)
+    except Exception as e:
+        logger.exception("miniapp admin_archive_save_tournament error")
+        return web.json_response(
+            {"ok": False, "error": "admin_archive_save_failed", "reason": str(e), "signature_checked": True},
+            status=500,
+        )
+
+
 async def admin_rpl_season_status(request: web.Request) -> web.Response:
     try:
         auth_result = _extract_verified_admin_user(request)
@@ -7437,6 +7525,8 @@ def build_app() -> web.Application:
     app.router.add_post("/api/miniapp/admin/longterm/reset", admin_longterm_reset)
     app.router.add_get("/api/miniapp/admin/rpl/season", admin_rpl_season_status)
     app.router.add_post("/api/miniapp/admin/rpl/stage/finish", admin_rpl_stage_finish)
+    app.router.add_get("/api/miniapp/admin/archive", admin_archive_list)
+    app.router.add_post("/api/miniapp/admin/archive/tournament", admin_archive_save_tournament)
     app.router.add_post("/api/miniapp/admin/rpl/season/init", admin_rpl_season_init)
     app.router.add_post("/api/miniapp/admin/rpl/season/name", admin_rpl_season_name)
     app.router.add_post("/api/miniapp/admin/rpl/enroll", admin_rpl_enroll_set)

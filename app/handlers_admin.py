@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import random
 import re
@@ -1305,6 +1306,9 @@ def _derive_next_season_name(current_name: str) -> str:
     return re.sub(r"(\d{4})\s*/\s*(\d{2,4})", f"{next_y1}/{tail}", current_name, count=1)
 
 
+logger = logging.getLogger(__name__)
+
+
 @dataclass
 class StageFinishResult:
     ok: bool
@@ -1367,6 +1371,17 @@ async def finish_active_stage(admin_tg_user_id: int) -> StageFinishResult:
                 reason=f"Нельзя завершить этап: есть матчи без результатов. Незаполненных матчей в окне этапа: {pending}",
                 pending_matches=pending,
             )
+
+        # Итоговый снимок этапа в архив — ДО закрытия, пока этап ещё активен
+        # (движки таблиц считают именно активный этап). Сбой архива не должен
+        # блокировать закрытие этапа: предварительный снимок уже мог быть записан
+        # автоматически после последнего матча.
+        try:
+            from app.archive import save_stage_archive
+
+            await save_stage_archive(final=True)
+        except Exception:
+            logger.exception("[archive] final snapshot failed before stage finish")
 
         leagues_q = await session.execute(
             select(League).where(League.season_id == season.id, League.is_active == 1)
@@ -1514,10 +1529,18 @@ async def finish_active_stage(admin_tg_user_id: int) -> StageFinishResult:
                 )
 
         closed_stage_name = str(stage.name)
+        closed_stage_id = int(stage.id)
         next_stage_name = str(next_stage.name)
         new_season_name = str(target_season.name) if is_new_season else None
 
         await session.commit()
+
+    try:
+        from app.archive import finalize_stage_archive
+
+        await finalize_stage_archive(closed_stage_id, move_up_ids, move_down_ids)
+    except Exception:
+        logger.exception("[archive] finalize failed after stage finish")
 
     return StageFinishResult(
         ok=True,

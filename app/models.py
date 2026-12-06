@@ -479,3 +479,43 @@ class DuelElo(Base):
     __table_args__ = (
         UniqueConstraint("tournament_id", "tg_user_id", name="uq_duel_elo_tournament_user"),
     )
+
+
+class StageArchive(Base):
+    """Неизменяемый снимок итогов этапа РПЛ (или турнира целиком, например ЧМ) —
+    итоговые таблицы лиг и рекорды. Нужен потому, что обычные таблицы считаются на
+    лету по активному этапу и после его закрытия из приложения пропадают.
+
+    Намеренно БЕЗ внешних ключей на seasons/stages: /admin_season_init чистит эти
+    таблицы каскадом, а архив должен пережить любой сброс. Имена участников и
+    названия лежат прямо в снимке (payload — JSON-текст), чтобы последующая смена
+    имени не переписывала историю."""
+    __tablename__ = "stage_archives"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    # "rpl_stage" — этап РПЛ; "tournament" — разовый турнир целиком (ЧМ/ЧЕ).
+    kind: Mapped[str] = mapped_column(String(16), nullable=False, index=True)
+    tournament_code: Mapped[str] = mapped_column(String(16), nullable=False, default="RPL", server_default="RPL")
+    # Для турниров без сезонов/этапов — 0 (не NULL: чтобы уникальность работала).
+    season_id: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0", index=True)
+    season_name: Mapped[str] = mapped_column(String(64), nullable=False, default="", server_default="")
+    stage_id: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    stage_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    stage_name: Mapped[str] = mapped_column(String(64), nullable=False, default="", server_default="")
+    round_min: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    round_max: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    # 0 — предварительный (все матчи сыграны, но этап ещё не закрыт админом),
+    # 1 — итоговый (этап закрыт кнопкой "Завершить этап").
+    is_final: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    payload: Mapped[str] = mapped_column(Text, nullable=False, default="{}", server_default="{}")
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, default=datetime.utcnow, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, default=datetime.utcnow, server_default=func.now()
+    )
+
+    __table_args__ = (
+        UniqueConstraint("kind", "tournament_code", "season_id", "stage_id", name="uq_stage_archives_key"),
+    )

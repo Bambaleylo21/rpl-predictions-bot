@@ -143,6 +143,12 @@ async def sync_rpl_once(bot, session_factory=SessionLocal) -> dict:
                 await session.commit()
                 stats["results_applied"] += 1
 
+    # Как только у всех матчей этапа есть результат, этап сам попадает в архив
+    # (предварительным; итоговым его делает кнопка "Завершить этап").
+    from app.archive import maybe_auto_snapshot
+
+    await maybe_auto_snapshot(results_applied=stats["results_applied"] > 0)
+
     return stats
 
 

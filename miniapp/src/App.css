@@ -5826,3 +5826,98 @@ select:focus-visible {
     grid-column: 1 / -1;
   }
 }
+
+/* Архив итогов (админка) */
+.archive-season {
+  margin-top: 12px;
+}
+
+.archive-season-title {
+  font-weight: 800;
+  font-size: 14px;
+  margin-bottom: 6px;
+}
+
+.archive-block {
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-control);
+  margin-bottom: 6px;
+  overflow: hidden;
+}
+
+.archive-block-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border: none;
+  background: transparent;
+  color: var(--text-main);
+  text-align: left;
+  cursor: pointer;
+}
+
+.archive-block-head small {
+  display: block;
+  color: var(--text-dim);
+  font-size: 11px;
+  margin-top: 2px;
+}
+
+.archive-block-body {
+  padding: 0 12px 12px;
+}
+
+.archive-league-title {
+  font-weight: 700;
+  font-size: 13px;
+  margin: 10px 0 6px;
+}
+
+.archive-table-row {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) 36px 26px 26px 26px;
+  gap: 4px;
+  align-items: center;
+  padding: 4px 0;
+  font-size: 12px;
+}
+
+.archive-table-row.archive-season-row {
+  grid-template-columns: 22px minmax(0, 1fr) 56px 56px 44px;
+}
+
+.archive-table-head {
+  color: var(--text-dim);
+}
+
+.archive-table-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.archive-totals {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line-2);
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.archive-records {
+  margin-top: 8px;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--text-main);
+}
+
+.archive-move-up {
+  color: #3ecf6e;
+}
+
+.archive-move-down {
+  color: #ff6b6b;
+}

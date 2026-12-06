@@ -736,6 +736,73 @@ type AdminTournamentsCurrentResponse = {
   items?: AdminTournamentItem[]
 }
 
+type ArchiveTableRow = {
+  place: number
+  tg_user_id: number
+  name: string
+  total: number
+  exact: number
+  diff: number
+  outcome: number
+  missed: number
+}
+
+type ArchiveLeague = {
+  code: string
+  name: string
+  participants: number
+  total_points: number
+  avg_points: number
+  rows: ArchiveTableRow[]
+  records: string[]
+}
+
+type ArchiveStage = {
+  id: number
+  season_id: number
+  season_name: string
+  stage_order: number
+  stage_name: string
+  round_min: number
+  round_max: number
+  is_final: boolean
+  payload: { leagues?: ArchiveLeague[]; movements?: { up: string[]; down: string[] } | null }
+}
+
+type ArchiveTournament = {
+  id: number
+  tournament_code: string
+  stage_name: string
+  updated_at?: string | null
+  payload: {
+    participants?: number
+    rows?: ArchiveTableRow[]
+    longterm?: { place: number; name: string; winner_pick?: string | null; scorer_pick?: string | null; points: number }[]
+  }
+}
+
+type ArchiveSeasonSummary = {
+  season_id: number
+  season_name: string
+  stages_count: number
+  rows: {
+    place: number
+    name: string
+    total: number
+    move: 'up' | 'down' | null
+    stages: { stage_order: number; points: number; league_code: string }[]
+  }[]
+}
+
+type AdminArchiveResponse = {
+  ok: boolean
+  error?: string
+  reason?: string
+  stages?: ArchiveStage[]
+  tournaments?: ArchiveTournament[]
+  season_summaries?: ArchiveSeasonSummary[]
+}
+
 type RplStageInfo = {
   id: number
   name: string
@@ -1564,7 +1631,7 @@ function App() {
   const [currentInsight, setCurrentInsight] = useState<string | null>(null)
   const [adminRounds, setAdminRounds] = useState<AdminRound[]>([])
   const [adminRound, setAdminRound] = useState<number | null>(null)
-  const [adminViewMode, setAdminViewMode] = useState<'matches' | 'playoff' | 'longterm' | 'participants' | 'duels' | 'rpl_season' | 'rpl_participants' | 'tournaments' | null>('matches')
+  const [adminViewMode, setAdminViewMode] = useState<'matches' | 'playoff' | 'longterm' | 'participants' | 'duels' | 'rpl_season' | 'rpl_participants' | 'tournaments' | 'archive' | null>('matches')
   const [adminMode, setAdminMode] = useState<'open' | 'all'>('open')
   const [adminResults, setAdminResults] = useState<AdminResultItem[]>([])
   const [adminRoundName, setAdminRoundName] = useState<string>('')
@@ -1592,6 +1659,11 @@ function App() {
   const [adminCoverageQueryName, setAdminCoverageQueryName] = useState<string>('')
   const [adminRplBackfillBusy, setAdminRplBackfillBusy] = useState<boolean>(false)
   const [adminRplBackfillResult, setAdminRplBackfillResult] = useState<string | null>(null)
+  const [adminArchive, setAdminArchive] = useState<AdminArchiveResponse | null>(null)
+  const [adminArchiveError, setAdminArchiveError] = useState<string | null>(null)
+  const [adminArchiveOpenKey, setAdminArchiveOpenKey] = useState<string | null>(null)
+  const [adminArchiveBusy, setAdminArchiveBusy] = useState<boolean>(false)
+  const [adminArchiveCopiedKey, setAdminArchiveCopiedKey] = useState<string | null>(null)
   const [adminTournaments, setAdminTournaments] = useState<AdminTournamentItem[]>([])
   const [adminTournamentsError, setAdminTournamentsError] = useState<string | null>(null)
   const [adminTournamentTogglingCode, setAdminTournamentTogglingCode] = useState<string | null>(null)
@@ -1640,7 +1712,7 @@ function App() {
   const [joinNameTouched, setJoinNameTouched] = useState<boolean>(false)
   const [refreshTick, setRefreshTick] = useState<number>(0)
 
-  const toggleAdminViewMode = (mode: 'matches' | 'playoff' | 'longterm' | 'participants' | 'duels' | 'rpl_season' | 'rpl_participants' | 'tournaments') => {
+  const toggleAdminViewMode = (mode: 'matches' | 'playoff' | 'longterm' | 'participants' | 'duels' | 'rpl_season' | 'rpl_participants' | 'tournaments' | 'archive') => {
     setAdminViewMode((current) => (current === mode ? null : mode))
   }
 
@@ -3109,6 +3181,74 @@ function App() {
     setAdminRplParticipants(data.items || [])
   }
 
+  const loadAdminArchive = async (apiBase: string, initData: string) => {
+    const headers = { 'X-Telegram-Init-Data': initData }
+    const res = await fetch(`${apiBase}/api/miniapp/admin/archive`, { headers })
+    const data = (await res.json()) as AdminArchiveResponse
+    if (!res.ok || !data.ok) {
+      throw new Error(data.reason || data.error || `HTTP ${res.status}`)
+    }
+    setAdminArchive(data)
+    setAdminArchiveError(null)
+  }
+
+  const saveTournamentToArchive = async (code: string) => {
+    if (!window.confirm(`Сохранить текущие итоги ${code} в архив? Повторное сохранение обновит снимок.`)) return
+    const apiBase = import.meta.env.VITE_API_BASE || 'http://localhost:8081'
+    const initData = getInitData()
+    setAdminArchiveBusy(true)
+    setAdminArchiveError(null)
+    try {
+      const res = await fetch(`${apiBase}/api/miniapp/admin/archive/tournament`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Telegram-Init-Data': initData },
+        body: JSON.stringify({ tournament_code: code, confirm: true }),
+      })
+      const data = (await res.json()) as { ok?: boolean; error?: string; reason?: string }
+      if (!res.ok || !data.ok) {
+        throw new Error(data.reason || data.error || `HTTP ${res.status}`)
+      }
+      await loadAdminArchive(apiBase, initData)
+    } catch (err) {
+      setAdminArchiveError(String((err as Error)?.message || err))
+    } finally {
+      setAdminArchiveBusy(false)
+    }
+  }
+
+  const archiveStageText = (st: ArchiveStage): string => {
+    const lines: string[] = [`📚 ${st.season_name} — ${st.stage_name} (туры ${st.round_min}–${st.round_max})`, '']
+    for (const lg of st.payload.leagues || []) {
+      lines.push(`${lg.name}:`)
+      for (const r of lg.rows) {
+        const medal = r.place === 1 ? '🥇' : r.place === 2 ? '🥈' : r.place === 3 ? '🥉' : `${r.place}.`
+        lines.push(`${medal} ${r.name} — ${r.total} очк. (🎯${r.exact} 📏${r.diff} ✅${r.outcome})`)
+      }
+      lines.push(`Всего очков в лиге: ${lg.total_points}, в среднем на участника: ${lg.avg_points}`)
+      if (lg.records.length > 0) {
+        lines.push('Рекорды:')
+        lines.push(...lg.records)
+      }
+      lines.push('')
+    }
+    const mv = st.payload.movements
+    if (mv && (mv.up.length > 0 || mv.down.length > 0)) {
+      lines.push(`⬆️ Повышены: ${mv.up.join(', ') || '—'}`)
+      lines.push(`⬇️ Понижены: ${mv.down.join(', ') || '—'}`)
+    }
+    return lines.join('\n').trim()
+  }
+
+  const copyArchiveText = async (key: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text)
+      setAdminArchiveCopiedKey(key)
+      setTimeout(() => setAdminArchiveCopiedKey(null), 2000)
+    } catch {
+      // текст остаётся виден на экране
+    }
+  }
+
   const loadAdminTournaments = async (apiBase: string, initData: string) => {
     const headers = { 'X-Telegram-Init-Data': initData }
     const res = await fetch(`${apiBase}/api/miniapp/admin/tournaments/current`, { headers })
@@ -3815,6 +3955,15 @@ function App() {
     const initData = getInitData()
     if (!initData) return
     loadAdminRplParticipants(apiBase, initData).catch((err) => setAdminError(String(err)))
+  }, [meData?.is_admin, adminViewMode])
+
+  useEffect(() => {
+    if (!meData?.is_admin) return
+    if (adminViewMode !== 'archive') return
+    const apiBase = import.meta.env.VITE_API_BASE || 'http://localhost:8081'
+    const initData = getInitData()
+    if (!initData) return
+    loadAdminArchive(apiBase, initData).catch((err) => setAdminArchiveError(String(err)))
   }, [meData?.is_admin, adminViewMode])
 
   useEffect(() => {
@@ -4988,6 +5137,210 @@ function App() {
     if (t.status === 'draft') return 'Черновик'
     if (t.status === 'announce') return 'Анонс'
     return 'Активен'
+  }
+
+  const renderArchiveTable = (rows: ArchiveTableRow[]) => (
+    <div className="archive-table">
+      <div className="archive-table-row archive-table-head">
+        <span>#</span>
+        <span>Имя</span>
+        <span>Очк</span>
+        <span>🎯</span>
+        <span>📏</span>
+        <span>✅</span>
+      </div>
+      {rows.map((r) => (
+        <div className="archive-table-row" key={`${r.place}-${r.tg_user_id}`}>
+          <span>{r.place}</span>
+          <span className="archive-table-name">{r.name}</span>
+          <span>{r.total}</span>
+          <span>{r.exact}</span>
+          <span>{r.diff}</span>
+          <span>{r.outcome}</span>
+        </div>
+      ))}
+    </div>
+  )
+
+  const renderAdminArchiveContent = () => {
+    const stages = adminArchive?.stages || []
+    const summaries = adminArchive?.season_summaries || []
+    const tournaments = adminArchive?.tournaments || []
+    const seasonIds = Array.from(new Set(stages.map((x) => x.season_id)))
+    const toggleKey = (key: string) => setAdminArchiveOpenKey((cur) => (cur === key ? null : key))
+    const wc = tournaments.find((x) => x.tournament_code === 'WC2026') || null
+    return (
+      <div className="admin-inline-panel">
+        <div className="card-text admin-empty-text">
+          Итоги этапов сохраняются сами, как только посчитан последний матч этапа («предварительный»), и фиксируются
+          кнопкой «Завершить этап» («итоговый»). Видно только админу.
+        </div>
+        {adminArchiveError ? <div className="card-text admin-status-line">Ошибка: {adminArchiveError}</div> : null}
+        {!adminArchive ? (
+          <div className="card-text admin-empty-text">Загружаю архив…</div>
+        ) : seasonIds.length === 0 && tournaments.length === 0 ? (
+          <div className="card-text admin-empty-text">Пока пусто: первый снимок появится после последнего матча этапа.</div>
+        ) : null}
+
+        {seasonIds.map((sid) => {
+          const seasonStages = stages.filter((x) => x.season_id === sid)
+          const summary = summaries.find((x) => x.season_id === sid)
+          return (
+            <div className="archive-season" key={`archive-season-${sid}`}>
+              <div className="archive-season-title">{seasonStages[0]?.season_name}</div>
+              {seasonStages.map((st) => {
+                const key = `stage-${st.id}`
+                const open = adminArchiveOpenKey === key
+                return (
+                  <div className="archive-block" key={key}>
+                    <button type="button" className="archive-block-head" onClick={() => toggleKey(key)}>
+                      <span>
+                        <b>{st.stage_name}</b>
+                        <small>
+                          туры {st.round_min}–{st.round_max} · {st.is_final ? 'итоговый' : 'предварительный'}
+                        </small>
+                      </span>
+                      <span className="admin-accordion-caret">{open ? '⌃' : '⌄'}</span>
+                    </button>
+                    {open ? (
+                      <div className="archive-block-body">
+                        {(st.payload.leagues || []).map((lg) => (
+                          <div key={`${key}-${lg.code}`}>
+                            <div className="archive-league-title">{lg.name}</div>
+                            {renderArchiveTable(lg.rows)}
+                            <div className="archive-totals">
+                              Всего очков в лиге: {lg.total_points} · В среднем на участника: {lg.avg_points}
+                            </div>
+                            {lg.records.length > 0 ? (
+                              <div className="archive-records">
+                                <b>Рекорды этапа</b>
+                                {lg.records.map((line, i) => (
+                                  <div key={`${key}-${lg.code}-rec-${i}`}>{line}</div>
+                                ))}
+                              </div>
+                            ) : null}
+                          </div>
+                        ))}
+                        {st.payload.movements &&
+                        (st.payload.movements.up.length > 0 || st.payload.movements.down.length > 0) ? (
+                          <div className="archive-records">
+                            <div>⬆️ Повышены: {st.payload.movements.up.join(', ') || '—'}</div>
+                            <div>⬇️ Понижены: {st.payload.movements.down.join(', ') || '—'}</div>
+                          </div>
+                        ) : null}
+                        <button
+                          type="button"
+                          className="digest-copy-btn"
+                          onClick={() => copyArchiveText(key, archiveStageText(st))}
+                        >
+                          {adminArchiveCopiedKey === key ? 'Скопировано ✓' : 'Скопировать'}
+                        </button>
+                      </div>
+                    ) : null}
+                  </div>
+                )
+              })}
+              {summary && summary.stages_count >= 2 ? (
+                <div className="archive-block">
+                  <button
+                    type="button"
+                    className="archive-block-head"
+                    onClick={() => toggleKey(`season-${sid}`)}
+                  >
+                    <span>
+                      <b>Итог сезона</b>
+                      <small>сумма очков за два этапа</small>
+                    </span>
+                    <span className="admin-accordion-caret">{adminArchiveOpenKey === `season-${sid}` ? '⌃' : '⌄'}</span>
+                  </button>
+                  {adminArchiveOpenKey === `season-${sid}` ? (
+                    <div className="archive-block-body">
+                      <div className="archive-table">
+                        <div className="archive-table-row archive-table-head archive-season-row">
+                          <span>#</span>
+                          <span>Имя</span>
+                          <span>Осень</span>
+                          <span>Весна</span>
+                          <span>Итого</span>
+                        </div>
+                        {summary.rows.map((r) => {
+                          const cell = (order: number) => {
+                            const x = r.stages.find((st) => st.stage_order === order)
+                            return x ? `${x.points} ${x.league_code === 'HIGH' ? 'В' : 'Н'}` : '—'
+                          }
+                          return (
+                            <div className="archive-table-row archive-season-row" key={`sum-${sid}-${r.place}-${r.name}`}>
+                              <span>{r.place}</span>
+                              <span className="archive-table-name">
+                                {r.name}
+                                {r.move === 'up' ? <b className="archive-move-up"> ↑</b> : null}
+                                {r.move === 'down' ? <b className="archive-move-down"> ↓</b> : null}
+                              </span>
+                              <span>{cell(1)}</span>
+                              <span>{cell(2)}</span>
+                              <span>{r.total}</span>
+                            </div>
+                          )
+                        })}
+                      </div>
+                      <div className="archive-totals">
+                        В — Высшая лига, Н — Низшая. ↑ повышен, ↓ понижен после осеннего этапа. Таблицы лиг считаются
+                        отдельно, итог — справка.
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+          )
+        })}
+
+        <div className="archive-season">
+          <div className="archive-season-title">Разовые турниры</div>
+          <div className="archive-block">
+            <button type="button" className="archive-block-head" onClick={() => toggleKey('wc')}>
+              <span>
+                <b>ЧМ-2026</b>
+                <small>{wc ? `сохранено ${wc.updated_at ? wc.updated_at.slice(0, 10) : ''}` : 'ещё не сохранён'}</small>
+              </span>
+              <span className="admin-accordion-caret">{adminArchiveOpenKey === 'wc' ? '⌃' : '⌄'}</span>
+            </button>
+            {adminArchiveOpenKey === 'wc' ? (
+              <div className="archive-block-body">
+                {wc ? (
+                  <>
+                    <div className="archive-league-title">Итоговая таблица</div>
+                    {renderArchiveTable(wc.payload.rows || [])}
+                    {(wc.payload.longterm || []).length > 0 ? (
+                      <>
+                        <div className="archive-league-title">Доп. прогнозы</div>
+                        <div className="archive-records">
+                          {(wc.payload.longterm || []).map((r) => (
+                            <div key={`wc-lt-${r.place}-${r.name}`}>
+                              {r.place}. {r.name}: {r.winner_pick || '—'} / {r.scorer_pick || '—'} · {r.points} очк.
+                            </div>
+                          ))}
+                        </div>
+                      </>
+                    ) : null}
+                  </>
+                ) : (
+                  <div className="card-text admin-empty-text">Итоги ЧМ ещё не сохранены.</div>
+                )}
+                <button
+                  type="button"
+                  className="digest-copy-btn"
+                  disabled={adminArchiveBusy}
+                  onClick={() => saveTournamentToArchive('WC2026')}
+                >
+                  {adminArchiveBusy ? 'Сохраняю…' : wc ? 'Обновить снимок ЧМ-2026' : 'Сохранить итоги ЧМ-2026'}
+                </button>
+              </div>
+            ) : null}
+          </div>
+        </div>
+      </div>
+    )
   }
 
   const renderAdminTournamentsContent = () => (
@@ -7185,6 +7538,18 @@ function App() {
                     <span className="admin-accordion-caret">{adminViewMode === 'tournaments' ? '⌃' : '⌄'}</span>
                   </button>
                   {adminViewMode === 'tournaments' ? renderAdminTournamentsContent() : null}
+
+                  <button
+                    className={`admin-accordion-head ${adminViewMode === 'archive' ? 'is-active' : ''}`}
+                    onClick={() => toggleAdminViewMode('archive')}
+                  >
+                    <span>
+                      <b>Архив</b>
+                      <small>итоги этапов, сезонов и турниров</small>
+                    </span>
+                    <span className="admin-accordion-caret">{adminViewMode === 'archive' ? '⌃' : '⌄'}</span>
+                  </button>
+                  {adminViewMode === 'archive' ? renderAdminArchiveContent() : null}
                 </div>
 
                 {adminError ? <div className="card-text admin-status-line">Ошибка: {adminError}</div> : null}
